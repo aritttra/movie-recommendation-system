@@ -2,10 +2,46 @@ import streamlit as st
 import pandas as pd
 import requests
 import pickle
+import os
+import ast
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.metrics.pairwise import cosine_similarity
 
-# Load the processed data and similarity matrix
-with open('movie_data.pkl', 'rb') as file:
-    movies, cosine_sim = pickle.load(file)
+PKL_PATH = 'movie_data.pkl'
+
+@st.cache_resource
+def load_data():
+    if not os.path.exists(PKL_PATH):
+        with st.spinner("First run: building recommendation model from CSVs (this takes ~1 min)..."):
+            credits = pd.read_csv('tmdb_5000_credits.csv')
+            movies_df = pd.read_csv('tmdb_5000_movies.csv')
+            movies_df = movies_df.merge(credits, on='title')
+            movies_df = movies_df[['movie_id', 'title', 'overview', 'genres', 'keywords', 'cast', 'crew']]
+
+            def convert(obj):
+                return [i['name'] for i in ast.literal_eval(obj)]
+
+            movies_df['genres'] = movies_df['genres'].apply(convert)
+            movies_df['keywords'] = movies_df['keywords'].apply(convert)
+            movies_df['cast'] = movies_df['cast'].apply(lambda x: [i['name'] for i in ast.literal_eval(x)[:3]])
+            movies_df['crew'] = movies_df['crew'].apply(lambda x: [i['name'] for i in ast.literal_eval(x) if i['job'] == 'Director'])
+            movies_df['tags'] = movies_df['genres'] + movies_df['keywords'] + movies_df['cast'] + movies_df['crew']
+            movies_df['tags'] = movies_df['tags'].apply(lambda x: " ".join(x).lower())
+            movies_df = movies_df[['movie_id', 'title', 'overview', 'tags']]
+
+            tfidf = TfidfVectorizer(stop_words='english')
+            tfidf_matrix = tfidf.fit_transform(movies_df['tags'])
+            cos_sim = cosine_similarity(tfidf_matrix, tfidf_matrix)
+
+            with open(PKL_PATH, 'wb') as f:
+                pickle.dump((movies_df, cos_sim), f)
+    else:
+        with open(PKL_PATH, 'rb') as f:
+            movies_df, cos_sim = pickle.load(f)
+
+    return movies_df, cos_sim
+
+movies, cosine_sim = load_data()
 
 # Function to get movie recommendations
 def get_recommendations(title, cosine_sim=cosine_sim):
